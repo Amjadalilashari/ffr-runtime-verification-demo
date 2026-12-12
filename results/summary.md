@@ -1,6 +1,6 @@
 # Results
 
-Each rule is checked as G(rule) at runtime. Number in brackets = worst robustness (safety margin; negative = violated, in the rule's units).
+Pass/fail of each rule, checked as G(rule) during the run. In brackets: worst robustness (margin in the rule's own units, negative = violated).
 
 | Scenario | Controller | Nadir without FFR (Hz) | Nadir with FFR (Hz) | Battery reserve | Thermal limit | Critical IT | FFR response |
 |---|---|---|---|---|---|---|---|

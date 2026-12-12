@@ -1,110 +1,111 @@
-# Fast frequency response from edge datacenters, with runtime verification
+# FFR from edge datacenters + runtime verification (STL)
 
-A small simulation study: a fleet of edge datacenters helps the grid after a generator trip by
-quickly reducing its power use (fast frequency response, FFR), and a **runtime monitor written in
-Signal Temporal Logic (STL)** checks while the system runs that no site breaks its safety limits.
+Small Python simulation I made to learn about runtime verification for grid services.
 
-Written in plain Python (numpy + matplotlib). The STL monitor is implemented from scratch in
-`ffrdemo/stl.py` (about 200 lines) so that every step can be followed.
+A fleet of 20 edge datacenters gives fast frequency response (FFR) after a generator trip.
+While the simulation runs, a monitor written in Signal Temporal Logic (STL) checks that no
+site breaks its own limits. I compare a naive controller with one that knows the limits.
 
-## The question
+Only needs numpy and matplotlib. The STL part is my own small implementation (`ffrdemo/stl.py`).
 
-A datacenter can deliver FFR in three ways, each with a catch:
+## Idea
 
-| Resource | Speed | Catch |
+A datacenter can cut its grid power in three ways:
+
+| | Speed | Problem |
 |---|---|---|
-| UPS battery | instant | the battery must keep a reserve for its real job, backup power |
-| Throttling batch IT jobs | about 1–2 s (delay + ramp) | critical workloads must never be cut |
-| Cutting cooling | instant | the server room heats up |
+| UPS battery | instant | it must keep a reserve for backup |
+| pause batch IT jobs | ~1-2 s (delay + ramp) | critical workloads must keep running |
+| cut cooling | instant | the room heats up |
 
-A controller that only looks at the power target can keep its promise to the grid while quietly
-breaking one of these limits. Can a runtime monitor catch that, and can a limit-aware controller avoid it?
+If the controller only follows the MW target it can look fine from the grid side and still break
+one of these limits. I wanted to see if an STL monitor catches this.
 
-## The rules (STL)
+## Rules checked
 
-Each rule is checked as `G(rule)` ("must hold at every sample"):
+Each rule is checked as `G(rule)`, i.e. at every sample:
 
 | Rule | STL |
 |---|---|
-| Battery reserve | `G(soc_min >= 0.20)` |
-| Thermal limit | `G(t_in_max <= 27.0)` (°C, server inlet) |
-| Critical IT load | `G(it_margin_min >= 0)` |
-| FFR response | `G(f <= 49.7 -> F[0,1.3] p_ffr >= 0.95 C)`: when frequency falls to 49.7 Hz, the fleet delivers 95 % of its commitment C within 1.3 s, and keeps delivering it while the frequency stays low |
+| battery reserve | `G(soc_min >= 0.20)` |
+| thermal | `G(t_in_max <= 27.0)` (server inlet, °C) |
+| critical IT | `G(it_margin_min >= 0)` |
+| FFR response | `G(f <= 49.7 -> F[0,1.3] p_ffr >= 0.95*C)` |
 
-The monitor gives a **robustness** value at every sample: positive means the rule holds with that
-margin; negative means it is violated by that amount. A rule that looks 1.3 s ahead can only be
-decided 1.3 s later, and the monitor handles that delay explicitly.
+The last one means: whenever frequency is at or below 49.7 Hz, the fleet must deliver 95 % of its
+commitment C within 1.3 s (similar to the Nordic FFR product).
 
-## The two controllers (hierarchical: fleet level → site level)
+The monitor gives a robustness value for every sample (positive = margin, negative = violated).
+Because the response rule looks 1.3 s ahead, its verdict always comes 1.3 s late.
 
-- **Naive:** the fleet splits the commitment equally between sites; each site uses the instant
-  resources first (cooling, then battery), then IT throttling. It does not look at limits.
-- **Safe:** each site reports how much it can deliver *without* breaking its limits; the fleet
-  splits the commitment in proportion. Each site uses IT throttling as the main resource, cuts
-  cooling only as far as the steady-state temperature allows, and uses the battery to bridge the
-  first seconds while IT throttling ramps up. Battery power is sized so the state of charge
-  approaches, but never crosses, the reserve.
+## Controllers
+
+**Naive:** commitment split equally between sites. Each site uses cooling first, then battery,
+then IT. No limits checked.
+
+**Safe:** every site reports how much it can give without breaking a limit, and the fleet splits
+the commitment in proportion. On site level, IT throttling is the main resource, the battery only
+bridges the first seconds while IT ramps up, and cooling is only cut as far as the steady-state
+temperature allows. Battery power is recalculated every step so the SoC goes towards the reserve
+but never below it.
 
 ## Scenarios
 
-20 slightly different sites, a 15 MW FFR commitment, and a 1000 MW single-area grid model.
-3 event sizes (60, 100 and 140 MW generator trips) × 4 operating conditions (normal, hot day,
-low battery, night with low battery and little flexible load) = 12 scenarios per controller,
-all run automatically.
+20 sites (slightly different from each other), 15 MW commitment, 1000 MW one-area grid model.
+Trips of 60, 100 and 140 MW, each in 4 conditions: normal, hot day, low battery, and night with
+low battery and very little flexible IT load. So 12 scenarios per controller.
 
 ## Results
 
-Full table: [`results/summary.md`](results/summary.md)
+Full table in [`results/summary.md`](results/summary.md).
 
-- **Safe controller:** meets every rule in 11 of 12 scenarios.
-- **Naive controller:** breaks the thermal limit on every hot day (by up to 1.7 °C) and the battery
-  reserve in every low-battery case, while still appearing to deliver its FFR promise.
-- **Night, low battery, 140 MW trip:** the frequency stays below 49.7 Hz for a long time, and there is
-  not enough flexible load. The naive controller keeps its promise by draining the battery below
-  the reserve. The safe controller protects the reserve, so its output fades, and the monitor
-  reports a **response violation at 71 s**. This is the useful outcome: the commitment
-  was too large for the fleet's state that night, and the monitor makes that visible instead of
-  hiding it.
+- Safe controller: all four rules pass in 11 of the 12 scenarios.
+- Naive controller: the inlet temperature goes over 27 °C on every hot day (up to 1.71 °C over,
+  first at about 23 s), and the battery goes under the 20 % reserve in all 6 low-battery runs.
+  From the grid side it still looks fine, because it delivers the full 15 MW.
+- Night, low battery, 140 MW trip: frequency stays below 49.7 Hz for a long time and there is
+  very little IT load to pause. The naive controller keeps 15 MW going by draining the batteries
+  under the reserve. The safe controller keeps the reserve, so its output drops, and the monitor
+  flags the FFR response rule at 71.4 s. In other words the 15 MW commitment was too big for the
+  fleet that night, and the monitor shows it.
 
-![Hot day](results/hot_day_100MW.png)
-![Night, low battery](results/night_low_battery_140MW.png)
-![Robustness](results/robustness_hot_day_100MW.png)
+FFR improves the frequency nadir by about 0.06-0.10 Hz here (15 MW against a 60-140 MW trip).
 
-## Run it
+![hot day](results/hot_day_100MW.png)
+![night, low battery](results/night_low_battery_140MW.png)
+![robustness](results/robustness_hot_day_100MW.png)
 
-```bash
+## Run
+
+```
 pip install -r requirements.txt
-python run_demo.py      # runs all scenarios, writes results/
-python -m pytest        # unit tests for the STL monitor and two end-to-end checks
+python run_demo.py
+python -m pytest
 ```
 
-## Project layout
+## Files
 
 ```
-ffrdemo/stl.py       STL formulas, robustness, and the runtime Monitor
-ffrdemo/models.py    grid frequency model and datacenter site model
-ffrdemo/control.py   FFR trigger, naive and safe controllers (fleet + site level)
-ffrdemo/sim.py       closed-loop simulation, STL rules, scenario matrix
-run_demo.py          runs everything and writes results/
-tests/test_stl.py    tests
+ffrdemo/stl.py      STL formulas, robustness, Monitor
+ffrdemo/models.py   grid frequency model, datacenter site model
+ffrdemo/control.py  FFR trigger, naive and safe controllers
+ffrdemo/sim.py      simulation loop, rules, scenarios
+run_demo.py         runs everything, writes results/
+tests/              pytest tests
 ```
 
 ## Limitations
 
-The models are simple and first-order on purpose: one aggregated grid area with one governor,
-a first-order room temperature, ideal battery power control and no communication delays. The
-numbers show the method; they are not predictions for a real grid or datacenter.
+Everything is simplified on purpose: one grid area with one governor, first-order room
+temperature, ideal battery, no communication delays. The numbers show the method, they are not
+predictions for a real system.
 
-## Possible next steps
+## Next
 
-- Cross-check the monitor against an established STL tool (for example RTAMT).
-- Move from monitoring to **enforcement**: use the monitor's predicted robustness to block an
-  unsafe command before it is applied.
-- Controller hardware-in-the-loop: run the site controller on a Raspberry Pi and connect it to
-  this simulation over Modbus/TCP.
-- Use measured frequency data from a real event instead of the simple grid model.
+- compare my monitor with rtamt
+- use the monitor to block unsafe commands before they are applied, not only report them
+- run the site controller on a Raspberry Pi and connect it to the simulation over Modbus/TCP
+  (controller hardware-in-the-loop)
+- use measured frequency from a real event instead of the grid model
 
-## Author
-
-Amjad Ali (publishes as A. A. Lashari). Built as a learning project on runtime verification for
-grid-interactive control.
+Amjad Ali (A. A. Lashari)
