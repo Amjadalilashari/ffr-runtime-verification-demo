@@ -1,5 +1,7 @@
 # FFR from edge datacenters + runtime verification (STL)
 
+[![tests](https://github.com/Amjadalilashari/ffr-runtime-verification-demo/actions/workflows/tests.yml/badge.svg)](https://github.com/Amjadalilashari/ffr-runtime-verification-demo/actions/workflows/tests.yml)
+
 Small Python simulation I made to learn about runtime verification for grid services.
 
 A fleet of 20 edge datacenters gives fast frequency response (FFR) after a generator trip.
@@ -82,6 +84,8 @@ pip install -r requirements.txt
 python run_demo.py
 python -m pytest
 ```
+
+Tests and the full scenario run also run automatically on every push (GitHub Actions, Python 3.10 and 3.12).
 
 ## Files
 
